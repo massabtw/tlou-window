@@ -1,7 +1,8 @@
 @import "tailwindcss";
 
 @theme inline {
-  --font-display: var(--font-cinzel), Georgia, serif;
+  --font-display: var(--font-oswald), "Arial Narrow", sans-serif;
+  --font-label: var(--font-oswald), "Arial Narrow", sans-serif;
   --font-serif: var(--font-cormorant), Georgia, serif;
   --font-sans: var(--font-cormorant), Georgia, serif;
 }

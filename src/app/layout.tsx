@@ -1,17 +1,17 @@
 import type { Metadata, Viewport } from "next";
-import { Cinzel, Cormorant_Garamond } from "next/font/google";
+import { Cormorant_Garamond, Oswald } from "next/font/google";
 import "./globals.css";
 
-const cinzel = Cinzel({
+const oswald = Oswald({
   subsets: ["latin"],
-  weight: ["400", "500"],
-  variable: "--font-cinzel",
+  weight: ["300", "400", "500", "700"],
+  variable: "--font-oswald",
   display: "swap",
 });
 
 const cormorant = Cormorant_Garamond({
   subsets: ["latin"],
-  weight: ["400", "500"],
+  weight: ["400", "500", "600"],
   style: ["normal", "italic"],
   variable: "--font-cormorant",
   display: "swap",
@@ -38,7 +38,7 @@ export default function RootLayout({
   return (
     <html
       lang="pt-BR"
-      className={`${cinzel.variable} ${cormorant.variable} h-dvh w-screen overflow-hidden bg-[#030404]`}
+      className={`${oswald.variable} ${cormorant.variable} h-dvh w-screen overflow-hidden bg-[#030404]`}
     >
       <body className="h-dvh w-screen overflow-hidden bg-[#030404] text-[#EAE6DF] antialiased select-none">
         {children}
