@@ -15,6 +15,9 @@ export const flashlightFragmentShader = /* glsl */ `
   uniform float uTime;
 
   const float PI = 3.14159265359;
+  const float SHADER_ZOOM = 1.21;
+  const float SHADER_SHIFT_X = 0.075;
+  const float SHADER_PARALLAX = 0.010;
 
   // Hash & 2D value noise
   float hash(vec2 p) {
@@ -71,7 +74,7 @@ export const flashlightFragmentShader = /* glsl */ `
     return streakX * streakY * exists;
   }
 
-  // object-cover mapping with subtle 2.5D zoom and mouse parallax
+  // object-cover mapping shifted right (reduces dead black left wall without clipping edges)
   vec2 computeMediaUv(vec2 screenUv, float screenAspect, vec2 mouse) {
     vec2 uv = screenUv - 0.5;
     if (screenAspect > uMediaAspect) {
@@ -80,12 +83,11 @@ export const flashlightFragmentShader = /* glsl */ `
       uv.x *= screenAspect / uMediaAspect;
     }
 
-    // Zoom slightly to prevent edge bleeding during parallax
-    uv /= 1.045;
+    uv /= SHADER_ZOOM;
     uv += 0.5;
+    uv.x += SHADER_SHIFT_X;
 
-    // Subtle inverse parallax
-    vec2 parallax = -(mouse - 0.5) * 0.014;
+    vec2 parallax = -(mouse - 0.5) * SHADER_PARALLAX;
     return clamp(uv + parallax, 0.001, 0.999);
   }
 
@@ -93,15 +95,13 @@ export const flashlightFragmentShader = /* glsl */ `
     float screenAspect = max(uResolution.x / max(uResolution.y, 1.0), 0.1);
     vec2 uv = vUv;
 
-    // Aspect-corrected distance from cursor/flashlight
     vec2 delta = uv - uMouse;
     vec2 deltaAspect = vec2(delta.x * screenAspect, delta.y);
     float dist = length(deltaAspect);
 
-    // Media UV with cover fit + parallax
     vec2 mUv = computeMediaUv(uv, screenAspect, uMouse);
 
-    // Compute organic FBM tear mask
+    // Organic FBM tear mask
     float maxRadius = length(vec2(screenAspect, 1.0)) * 1.18;
     float tensionCurve = smoothstep(0.0, 1.0, uTension);
     float n = fbm(deltaAspect * 3.1 + vec2(uTime * 0.18, -uTime * 0.14));
@@ -112,7 +112,6 @@ export const flashlightFragmentShader = /* glsl */ `
     float tearField = dist / max(maxRadius, 0.001) + (organic - 0.5) * warpStrength;
     float tearSoftness = 0.055;
 
-    // Strictly 0 at uTension = 0 and 1 at uTension = 1
     float rawTear = 1.0 - smoothstep(tensionCurve - tearSoftness, tensionCurve + tearSoftness, tearField);
     float tearMask = mix(0.0, rawTear, smoothstep(0.0, 0.03, uTension));
     tearMask = mix(tearMask, 1.0, smoothstep(0.97, 1.0, uTension));
@@ -123,23 +122,23 @@ export const flashlightFragmentShader = /* glsl */ `
 
     // Subtle battery micro-flicker
     float flicker = 1.0
-      + 0.018 * sin(uTime * 6.3)
-      + 0.012 * sin(uTime * 17.1 + 1.4)
-      + 0.008 * sin(uTime * 31.7 + 0.5);
+      + 0.016 * sin(uTime * 6.3)
+      + 0.010 * sin(uTime * 17.1 + 1.4)
+      + 0.007 * sin(uTime * 31.7 + 0.5);
 
-    // Flashlight cone (tightens slightly when focused on a memory)
-    float outerRadius = mix(0.56, 0.42, uFocus);
-    float innerRadius = mix(0.11, 0.085, uFocus);
+    // Flashlight cone widened ~15% for better room balance & legibility
+    float outerRadius = mix(0.65, 0.49, uFocus);
+    float innerRadius = mix(0.13, 0.10, uFocus);
     float core = 1.0 - smoothstep(0.0, innerRadius * 1.45, dist);
     float penumbra = 1.0 - smoothstep(innerRadius * 0.65, outerRadius, dist);
-    float beamShape = (penumbra * 0.82 + core * 0.58) * flicker;
+    float beamShape = (penumbra * 0.84 + core * 0.58) * flicker;
     float beamMask = clamp(beamShape, 0.0, 1.25) * uFlashlight;
 
-    // Directional chromatic aberration (tightly bounded near beam edge & tear crest)
+    // Directional chromatic aberration near beam edge & tear crest
     float speed = clamp(length(uVelocity) * 18.0, 0.0, 1.0);
-    float caZone = clamp(smoothstep(0.08, 0.42, dist) * (1.0 - smoothstep(0.45, 0.72, dist)) * uFlashlight + tearEdge * 1.2, 0.0, 1.0);
+    float caZone = clamp(smoothstep(0.10, 0.46, dist) * (1.0 - smoothstep(0.49, 0.78, dist)) * uFlashlight + tearEdge * 1.2, 0.0, 1.0);
     vec2 caDir = length(uVelocity) > 0.0005 ? normalize(uVelocity) : (dist > 0.001 ? normalize(deltaAspect) : vec2(1.0, 0.0));
-    float caAmount = (0.0006 + 0.0032 * speed + 0.0022 * tearEdge) * caZone;
+    float caAmount = (0.0006 + 0.0030 * speed + 0.0020 * tearEdge) * caZone;
 
     vec2 rUv = clamp(mUv + caDir * caAmount, 0.001, 0.999);
     vec2 bUv = clamp(mUv - caDir * caAmount, 0.001, 0.999);
@@ -149,15 +148,14 @@ export const flashlightFragmentShader = /* glsl */ `
     videoCol.g = texture2D(uTexture, mUv).g;
     videoCol.b = texture2D(uTexture, bUv).b;
 
-    // Layer A: Calm golden window with gentle filmic contrast
+    // Layer A: Calm golden window
     vec3 layerA = videoCol;
-    layerA = pow(max(layerA, vec3(0.0)), vec3(1.06)) * 1.05;
+    layerA = pow(max(layerA, vec3(0.0)), vec3(1.06)) * 1.06;
     layerA *= vec3(1.04, 1.00, 0.94);
 
     // Layer B: Procedural cold Seattle decay
     float luma = dot(videoCol, vec3(0.2126, 0.7152, 0.0722));
     vec3 desat = mix(videoCol, vec3(luma), 0.78);
-    // Petroleum / slate shadows (#1B2B2D) and damp cool-gray midtones
     vec3 shadowTint = vec3(0.106, 0.169, 0.176);
     vec3 midTint = vec3(0.44, 0.54, 0.56);
     vec3 grade = mix(shadowTint, midTint, smoothstep(0.03, 0.78, luma));
@@ -168,34 +166,34 @@ export const flashlightFragmentShader = /* glsl */ `
     float r1 = rainLayer(vec2(uv.x * screenAspect, uv.y), 24.0, 1.65, 0.16, 0.24);
     float r2 = rainLayer(vec2(uv.x * screenAspect, uv.y) + vec2(3.7, 1.3), 42.0, 2.35, 0.18, 0.18);
     float rain = clamp(r1 * 0.75 + r2 * 0.55, 0.0, 1.0);
-    float rainVis = tearMask * (0.14 + 0.86 * clamp(beamMask, 0.0, 1.0));
+    float rainVis = tearMask * (0.16 + 0.84 * clamp(beamMask, 0.0, 1.0));
     vec3 rainColor = vec3(0.66, 0.79, 0.81);
     layerB += rainColor * rain * 0.24 * rainVis;
 
     // Blend realities via organic tear
     vec3 sceneCol = mix(layerA, layerB, tearMask);
 
-    // Subtle dark bruised / damp ember ridge at tear boundary
+    // Damp ridge at tear boundary
     vec3 ridgeDark = vec3(0.025, 0.035, 0.038);
     vec3 ridgeEmber = vec3(0.26, 0.17, 0.11);
     sceneCol = mix(sceneCol, ridgeDark, tearEdge * 0.72);
     sceneCol += ridgeEmber * pow(tearEdge, 2.4) * 0.22 * (0.4 + 0.6 * organic);
 
-    // Flashlight color temperature (warm tungsten in A -> cool mist in B)
-    vec3 tintA = vec3(1.0, 0.957, 0.863); // #FFF4DC
-    vec3 tintB = vec3(0.812, 0.890, 0.875); // #CFE3DF
+    // Flashlight color temperature (warm tungsten -> cool Seattle mist)
+    vec3 tintA = vec3(1.0, 0.957, 0.863);
+    vec3 tintB = vec3(0.812, 0.890, 0.875);
     vec3 beamTint = mix(tintA, tintB, tearMask);
 
-    // Ambient baseline (~6-8% so silhouettes always invite exploration, never dead #000000)
-    float ambientActive = mix(0.062, 0.052, tearMask);
-    float entryAmbient = 0.085;
+    // Raised ambient baseline (~11–13%) so dark walls & foliage silhouettes breathe visibly
+    float ambientActive = mix(0.125, 0.105, tearMask);
+    float entryAmbient = 0.135;
     float ambient = mix(entryAmbient, ambientActive, uEntryReveal);
 
     float lightGain = mix(1.22, 1.48, uFocus);
     vec3 lit = sceneCol * (ambient + beamMask * beamTint * lightGain * uEntryReveal);
 
-    // Gentle volumetric tungsten bloom near the flashlight hotspot
-    float hotspot = exp(-dist * dist * mix(18.0, 26.0, uFocus)) * uFlashlight * uEntryReveal;
+    // Gentle volumetric tungsten bloom near the hotspot
+    float hotspot = exp(-dist * dist * mix(16.0, 24.0, uFocus)) * uFlashlight * uEntryReveal;
     lit += beamTint * hotspot * mix(0.055, 0.095, uFocus);
 
     // Pulsing fungal corner vignette when uTension > 0.6
@@ -204,18 +202,17 @@ export const flashlightFragmentShader = /* glsl */ `
     float fungalNoise = fbm(uv * vec2(screenAspect, 1.0) * 6.0 + vec2(0.0, uTime * 0.12));
     float pulse = 0.85 + 0.15 * sin(uTime * 1.4);
     float fungalVignette = smoothstep(0.32, 0.95, cornerDist + (fungalNoise - 0.5) * 0.28) * fungalTension * pulse;
-    lit *= (1.0 - fungalVignette * 0.62);
+    lit *= (1.0 - fungalVignette * 0.56);
 
-    // Classic gentle theater vignette
-    float baseVig = 1.0 - smoothstep(0.45, 1.08, length(uv - 0.5) * 1.15);
-    lit *= mix(0.72, 1.0, baseVig);
+    // Soft theater vignette
+    float baseVig = 1.0 - smoothstep(0.50, 1.12, length(uv - 0.5) * 1.12);
+    lit *= mix(0.76, 1.0, baseVig);
 
     // Subtle 35mm film grain
-    float grain = (hash(uv * uResolution + fract(uTime * 43.17) * 100.0) - 0.5) * 0.032;
+    float grain = (hash(uv * uResolution + fract(uTime * 43.17) * 100.0) - 0.5) * 0.03;
     lit += grain;
 
-    // Gentle floor to keep deep shadow rich (#030404)
-    lit = max(lit, vec3(0.012, 0.015, 0.016));
+    lit = max(lit, vec3(0.015, 0.019, 0.020));
 
     gl_FragColor = vec4(lit, 1.0);
   }

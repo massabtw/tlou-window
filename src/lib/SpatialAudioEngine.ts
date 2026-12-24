@@ -12,6 +12,7 @@ export class SpatialAudioEngine {
   private masterGain: GainNode | null = null;
   private stemAGain: GainNode | null = null;
   private stemAFilter: BiquadFilterNode | null = null;
+  private stemASweepFilter: BiquadFilterNode | null = null;
   private stemADryGain: GainNode | null = null;
   private stemAWetGain: GainNode | null = null;
   private stemAShaper: WaveShaperNode | null = null;
@@ -124,11 +125,19 @@ export class SpatialAudioEngine {
     masterGain.connect(ctx.destination);
     this.masterGain = masterGain;
 
-    // Stem A chain: lowpass filter + dry/wet WaveShaper saturation
+    // Gentle highshelf to soften prolonged guitar/ronroco peaks
+    const stemAShelf = ctx.createBiquadFilter();
+    stemAShelf.type = "highshelf";
+    stemAShelf.frequency.setValueAtTime(3200, now);
+    stemAShelf.gain.setValueAtTime(-3.5, now);
+
+    // Stem A chain: highshelf -> lowpass filter + dry/wet WaveShaper saturation
     const stemAFilter = ctx.createBiquadFilter();
     stemAFilter.type = "lowpass";
     stemAFilter.frequency.setValueAtTime(16000, now);
     stemAFilter.Q.setValueAtTime(0.85, now);
+
+    stemAShelf.connect(stemAFilter);
 
     const stemADryGain = ctx.createGain();
     stemADryGain.gain.setValueAtTime(1.0, now);
@@ -150,7 +159,8 @@ export class SpatialAudioEngine {
     stemAWetGain.connect(stemAGain);
     stemAGain.connect(masterGain);
 
-    this.stemAFilter = stemAFilter;
+    this.stemAFilter = stemAShelf;
+    this.stemASweepFilter = stemAFilter;
     this.stemADryGain = stemADryGain;
     this.stemAShaper = stemAShaper;
     this.stemAWetGain = stemAWetGain;
@@ -164,13 +174,13 @@ export class SpatialAudioEngine {
 
     const rainBandpass = ctx.createBiquadFilter();
     rainBandpass.type = "bandpass";
-    rainBandpass.frequency.setValueAtTime(1400, now);
-    rainBandpass.Q.setValueAtTime(0.55, now);
+    rainBandpass.frequency.setValueAtTime(1180, now);
+    rainBandpass.Q.setValueAtTime(0.45, now);
 
     const rainLowpass = ctx.createBiquadFilter();
     rainLowpass.type = "lowpass";
-    rainLowpass.frequency.setValueAtTime(2400, now);
-    rainLowpass.Q.setValueAtTime(0.7, now);
+    rainLowpass.frequency.setValueAtTime(1950, now);
+    rainLowpass.Q.setValueAtTime(0.65, now);
 
     const rainPanner = ctx.createStereoPanner();
     rainPanner.pan.setValueAtTime(0, now);
@@ -209,7 +219,7 @@ export class SpatialAudioEngine {
     procDroneFilter.Q.setValueAtTime(2.2, now);
 
     const procDroneGain = ctx.createGain();
-    procDroneGain.gain.setValueAtTime(0.55, now);
+    procDroneGain.gain.setValueAtTime(0.32, now);
 
     const osc1 = ctx.createOscillator();
     osc1.type = "sawtooth";
@@ -289,7 +299,7 @@ export class SpatialAudioEngine {
       fileFilter.frequency.setValueAtTime(900, this.ctx.currentTime);
 
       const fileGain = this.ctx.createGain();
-      fileGain.gain.setValueAtTime(0.78, this.ctx.currentTime);
+      fileGain.gain.setValueAtTime(0.54, this.ctx.currentTime);
 
       source.connect(fileFilter);
       fileFilter.connect(fileGain);
@@ -298,7 +308,7 @@ export class SpatialAudioEngine {
 
       // Keep procedural sub-drone softly underneath to reinforce depth
       if (this.procDroneGain) {
-        this.procDroneGain.gain.setTargetAtTime(0.24, this.ctx.currentTime, 0.2);
+        this.procDroneGain.gain.setTargetAtTime(0.14, this.ctx.currentTime, 0.2);
       }
 
       this.droneFileSource = source;
@@ -314,37 +324,37 @@ export class SpatialAudioEngine {
     const t = Math.max(0, Math.min(1, tension));
     const pan = (Math.max(0, Math.min(1, mouseX)) * 2 - 1) * 0.75;
 
-    // Exponential lowpass sweep: 16000Hz (warm open guitar) -> 520Hz (submerged under trauma)
-    if (this.stemAFilter) {
-      const minFreq = 520;
+    // Exponential lowpass sweep: 16000Hz (warm open guitar) -> 820Hz (grief without mud)
+    if (this.stemASweepFilter) {
+      const minFreq = 820;
       const maxFreq = 16000;
       const targetFreq = maxFreq * Math.pow(minFreq / maxFreq, Math.pow(t, 0.85));
-      this.stemAFilter.frequency.setTargetAtTime(targetFreq, now, 0.08);
-      this.stemAFilter.Q.setTargetAtTime(0.85 + t * 1.15, now, 0.1);
+      this.stemASweepFilter.frequency.setTargetAtTime(targetFreq, now, 0.08);
+      this.stemASweepFilter.Q.setTargetAtTime(0.85 + t * 0.9, now, 0.1);
     }
 
-    // Subtle analog decay/saturation above tension 0.4
+    // Subtle analog decay/saturation above tension 0.45
     if (this.stemAWetGain && this.stemADryGain) {
-      const wet = t > 0.4 ? Math.min(0.28, ((t - 0.4) / 0.6) * 0.28) : 0;
+      const wet = t > 0.45 ? Math.min(0.22, ((t - 0.45) / 0.55) * 0.22) : 0;
       this.stemAWetGain.gain.setTargetAtTime(wet, now, 0.12);
-      this.stemADryGain.gain.setTargetAtTime(1.0 - wet * 0.45, now, 0.12);
+      this.stemADryGain.gain.setTargetAtTime(1.0 - wet * 0.4, now, 0.12);
     }
 
-    // Slight attenuation of Stem A when deep inside Seattle
+    // Gentle attenuation of Stem A inside Seattle so guitar remains audible
     if (this.stemAGain && this.stemASource) {
-      const targetStemA = 0.72 * (1.0 - t * 0.28);
+      const targetStemA = 0.74 * (1.0 - t * 0.2);
       this.stemAGain.gain.setTargetAtTime(targetStemA, now, 0.18);
     }
 
-    // Procedural rain & drone swell smoothly with tension
+    // Smooth natural rain & softened tension drone (~40% lower than v1)
     if (this.rainGain && this.rainPanner) {
-      const rainTarget = 0.015 + Math.pow(t, 1.15) * (flashlightOn ? 0.56 : 0.44);
+      const rainTarget = 0.012 + Math.pow(t, 1.15) * (flashlightOn ? 0.38 : 0.30);
       this.rainGain.gain.setTargetAtTime(rainTarget, now, 0.12);
       this.rainPanner.pan.setTargetAtTime(pan * 0.65, now, 0.18);
     }
 
     if (this.droneGain && this.dronePanner) {
-      const droneTarget = Math.pow(t, 1.25) * 0.48;
+      const droneTarget = Math.pow(t, 1.25) * 0.28;
       this.droneGain.gain.setTargetAtTime(droneTarget, now, 0.14);
       this.dronePanner.pan.setTargetAtTime(-pan * 0.45, now, 0.2);
     }
